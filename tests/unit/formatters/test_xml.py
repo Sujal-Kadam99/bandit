@@ -38,6 +38,7 @@ class XmlFormatterTests(testtools.TestCase):
         self.issue.lineno = self.context["lineno"]
         self.issue.linerange = self.context["linerange"]
         self.issue.test = self.check_name
+        self.issue.test_id = "B104"
 
         self.manager.results.append(self.issue)
 
@@ -71,17 +72,37 @@ class XmlFormatterTests(testtools.TestCase):
             )
 
         with open(self.tmp_fname) as f:
-            data = self._xml_to_dict(ET.XML(f.read()))
+            root = ET.XML(f.read())
+            data = self._xml_to_dict(root)
+            suite = data["testsuite"]
+            self.assertEqual("1", suite["@tests"])
+            self.assertEqual("1", suite["@failures"])
+            self.assertEqual("0", suite["@errors"])
+            self.assertEqual("0", suite["@skipped"])
+            self.assertIn("@timestamp", suite)
+            self.assertIn("@time", suite)
+
+            testcase = suite["testcase"]
+            self.assertEqual(self.tmp_fname, testcase["@file"])
+            self.assertEqual("4", testcase["@line"])
             self.assertEqual(
-                self.tmp_fname, data["testsuite"]["testcase"]["@classname"]
+                "B104-%s-line-4" % self.check_name, testcase["@name"]
             )
-            self.assertEqual(
-                self.issue.text,
-                data["testsuite"]["testcase"]["error"]["@message"],
-            )
-            self.assertEqual(
-                self.check_name, data["testsuite"]["testcase"]["@name"]
-            )
-            self.assertIsNotNone(
-                data["testsuite"]["testcase"]["error"]["@more_info"]
-            )
+            # classname is the module-like form of the path, not the path
+            self.assertNotIn("/", testcase["@classname"])
+
+            # findings are failures, not errors, with no non-JUnit attrs
+            self.assertNotIn("error", testcase)
+            failure = testcase["failure"]
+            self.assertEqual(self.issue.text, failure["@message"])
+            self.assertNotIn("@more_info", failure)
+            self.assertIn("Location: %s:4" % self.tmp_fname, failure["#text"])
+
+            properties = {
+                prop["@name"]: prop["@value"]
+                for prop in testcase["properties"]["property"]
+            }
+            self.assertEqual("B104", properties["Test-ID"])
+            self.assertEqual(self.check_name, properties["Test-Name"])
+            self.assertEqual("CWE-605", properties["CWE-ID"])
+            self.assertTrue(properties["Bandit-URL"])
